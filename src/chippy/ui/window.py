@@ -705,6 +705,7 @@ class MainWindow(Adw.ApplicationWindow):
         buttons["cancel"] = centre(self.edit_panel.cancel_button)
         buttons["edit"] = centre(self.edit_button)
         buttons["name"] = centre(self.edit_panel.name_row)
+        buttons["to_no_go"] = centre(self.edit_panel.zone_no_go)
         return {
             "mode": self.editing,
             "loading": self.editing and self.edit_panel.edited is None,

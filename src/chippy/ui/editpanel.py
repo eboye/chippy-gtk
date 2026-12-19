@@ -25,6 +25,7 @@ ZONE_TITLES = {
     "hide": "Hidden area",
 }
 HIDDEN_AREA_INFO = "Kept on this computer only. The robot's map doesn't change."
+ALREADY_NO_GO = "Already a no-go zone"
 _ZONE_FIELD = {"no_go": "no_go", "no_mop": "no_mop", "wall": "walls", "hide": "hidden"}
 
 
@@ -158,6 +159,12 @@ class EditPanel(Gtk.Box):
         self.zone_delete.connect("clicked", lambda *_a: self.delete_zone())
         self.zone_row.add_suffix(self.zone_delete)
         self.zone_group.add(self.zone_row)
+        # a hidden area only changes this computer: this also keeps the robot out of it
+        self.zone_no_go = Adw.ButtonRow(
+            title="Send to robot as no-go", start_icon_name="action-unavailable-symbolic"
+        )
+        self.zone_no_go.connect("activated", lambda *_a: self.hidden_to_no_go())
+        self.zone_group.add(self.zone_no_go)
         body.append(self.zone_group)
 
         self.room_hint = Gtk.Label(
@@ -355,6 +362,30 @@ class EditPanel(Gtk.Box):
         self.zone = None
         self._changed()
 
+    def hidden_to_no_go(self) -> None:
+        """Stage a no-go zone over the selected hidden area (which stays hidden); Save sends
+        it with the rest of the robot's zones."""
+        if self.edited is None or self.zone is None or self.zone[0] != "hide":
+            return
+        zones, index = self.edited.zones, self.zone[1]
+        if self.edited.zones_locked or not 0 <= index < len(zones.hidden):
+            return
+        area = zones.hidden[index]
+        if area in zones.no_go:
+            return
+        self.edited.zones = replace(zones, no_go=(*zones.no_go, area))
+        self._changed()
+
+    def _mark_zone_no_go(self) -> None:
+        edited = self.edited
+        if "zones" in edited.unsupported:
+            mark_unsupported(self.zone_no_go, True)
+        elif not edited.zones_known:
+            mark_unsupported(self.zone_no_go, True, ZONES_UNKNOWN)
+        else:
+            area = edited.zones.hidden[self.zone[1]]
+            mark_unsupported(self.zone_no_go, area in edited.zones.no_go, ALREADY_NO_GO)
+
     def cancel(self) -> None:
         """Cancel (or the Edit toggle switched off): ask first when there are changes."""
         if self._saving or self.alert is not None:
@@ -434,8 +465,10 @@ class EditPanel(Gtk.Box):
             self.zone_row.set_subtitle(HIDDEN_AREA_INFO if hide else "")
             if hide:  # Chippy's own: deletable even while the robot's zones are read-only
                 mark_unsupported(self.zone_delete, False, default="Delete")
+                self._mark_zone_no_go()
             else:
                 self._mark_zone_delete()
+            self.zone_no_go.set_visible(hide)
             self.zone_group.set_visible(True)
         else:
             self.zone = None

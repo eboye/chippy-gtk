@@ -458,6 +458,59 @@ export default class ChippyProbe extends Extension {
         this._check('hide-area-deleted', shown && picked && restored,
             `shown=${shown} picked=${picked} deleted=${deleted} restored=${restored} ` +
             `before=${areaBefore} now=${edited().room_areas?.[room]} ${JSON.stringify(edited())}`);
+        await this._editHideNoGo(edited, room, areaBefore);
+    }
+
+    // "Send to robot as no-go" on a selected hidden area: Save sends a no-go zone over it and
+    // keeps it hidden; deleting both (no-go on top, then the hidden area) restores the map.
+    async _editHideNoGo(edited, room, areaBefore) {
+        const on = await this._reenterEdit(edited);
+        const noGoBefore = edited().zones.no_go;
+        const [lx, ly] = this._state().rooms[room];
+        const drawn = on && await this._draw('hide', 'hidden', [lx - 60, ly - 40], [lx + 60, ly + 40], 1);
+        await this._chooseTool('select');
+        await this._clickApp([lx + 35, ly + 20]);
+        const picked = await this._waitFor(
+            () => edited().selected_zone?.[0] === 'hide' && edited().buttons.to_no_go !== null, 3000);
+        if (picked)
+            await this._clickApp(edited().buttons.to_no_go);
+        const staged = picked && await this._waitFor(
+            () => edited().zones.no_go === noGoBefore + 1 &&
+                edited().selected_zone?.[0] === 'hide', 3000);
+        const label = edited().save_label;
+        await this._sleep(400);
+        await this._shot('edit-hide-no-go');
+        if (staged && edited().save_sensitive)
+            await this._clickApp(edited().buttons.save);
+        const sent = staged && await this._waitFor(
+            () => edited().mode === false && edited().zones.no_go === noGoBefore + 1 &&
+                (edited().room_areas?.[room] ?? Infinity) < areaBefore, 10000);
+        await this._sleep(500);
+        await this._shot('edit-hidden-no-go');
+        this._check('hide-area-sent-as-no-go',
+            drawn && picked && staged && label === 'Save to robot' && sent,
+            `drawn=${drawn} picked=${picked} staged=${staged} label=${label} sent=${sent} ` +
+            `${JSON.stringify(edited())}`);
+
+        const back = await this._reenterEdit(edited);
+        await this._chooseTool('select');
+        let cleared = back;
+        for (const [kind, dx] of [['no_go', 35], ['hide', 25]]) {
+            await this._clickApp([lx + dx, ly + 20]);
+            const got = await this._waitFor(() => edited().selected_zone?.[0] === kind, 3000);
+            if (got)
+                await this._key(Clutter.KEY_Delete);
+            cleared = cleared && got;
+        }
+        cleared = cleared && await this._waitFor(
+            () => edited().zones.no_go === noGoBefore && edited().zones.hidden === 0, 3000);
+        if (cleared && edited().save_sensitive)
+            await this._clickApp(edited().buttons.save);
+        const restored = cleared && await this._waitFor(
+            () => edited().mode === false && edited().zones.no_go === noGoBefore &&
+                edited().room_areas?.[room] === areaBefore, 10000);
+        this._check('hide-area-no-go-deleted', restored,
+            `back=${back} cleared=${cleared} restored=${restored} ${JSON.stringify(edited())}`);
     }
 
     // The cloud's map lags well past Chippy's quick retries: the save still counts, but the

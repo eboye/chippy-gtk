@@ -20,6 +20,7 @@ from chippy.core.mapedit import (  # noqa: E402
 )
 from chippy.core.profiles import R2209  # noqa: E402
 from chippy.ui.editpanel import (  # noqa: E402
+    ALREADY_NO_GO,
     NOT_SUPPORTED,
     SETTINGS_UNKNOWN,
     ZONES_UNKNOWN,
@@ -230,6 +231,55 @@ def test_unreadable_zones_are_read_only_with_a_hint():
     panel, _ = _panel()
     assert not panel.zones_label.get_visible() and panel.zone_delete.get_sensitive()
     assert panel.zone_delete.get_tooltip_text() == "Delete"
+
+
+def test_a_hidden_area_can_be_sent_to_the_robot_as_a_no_go_zone():
+    panel, events = _panel()
+    area = Rect(2000, 2000, 2600, 2400)
+    panel.set_zones(replace(panel.edited.zones, hidden=(area,)))
+    assert panel.save_label.get_label() == "Save"
+    panel.set_zone(("no_go", 0))
+    assert not panel.zone_no_go.get_visible()  # only for hidden areas
+    panel.set_zone(("hide", 0))
+    button = panel.zone_no_go
+    assert button.get_visible() and button.get_sensitive()
+    assert button.get_title() == "Send to robot as no-go"
+    events.clear()
+    button.emit("activated")
+    zones = panel.edited.zones
+    assert zones.no_go == (Rect(0, 0, 1000, 1000), area)
+    assert zones.hidden == (area,)  # still hidden on this computer
+    assert panel.zone == ("hide", 0) and "changed" in events
+    kinds = [e.kind for e in panel.edited.changes(panel.original, R2209)]
+    assert kinds == ["zones", "hidden_areas"]
+    assert panel.save_label.get_label() == "Save to robot"
+    # once it's a no-go zone there's nothing left to send
+    assert not button.get_sensitive()
+    assert button.get_tooltip_text() == ALREADY_NO_GO
+    panel.hidden_to_no_go()
+    assert panel.edited.zones.no_go == (Rect(0, 0, 1000, 1000), area)
+
+
+@pytest.mark.parametrize("why", ["unreadable", "refused"])
+def test_a_hidden_area_stays_local_while_the_robot_zones_are_read_only(why):
+    window = Adw.Window()
+    panel = EditPanel()
+    window.set_content(panel)
+    panel.build_actions()
+    original = replace(_session(), zones_known=why != "unreadable")
+    panel.set_session(original, original.copy(), R2209)
+    if why == "refused":
+        panel.edited.unsupported.add("zones")
+        panel.apply_unsupported()
+    area = Rect(2000, 2000, 2600, 2400)
+    panel.set_zones(replace(panel.edited.zones, hidden=(area,)))
+    panel.set_zone(("hide", 0))
+    assert panel.zone_no_go.get_visible() and not panel.zone_no_go.get_sensitive()
+    expected = ZONES_UNKNOWN if why == "unreadable" else NOT_SUPPORTED
+    assert panel.zone_no_go.get_tooltip_text() == expected
+    panel.hidden_to_no_go()
+    assert panel.edited.zones.no_go == original.zones.no_go
+    assert panel.zone_delete.get_sensitive()  # the hidden area itself is still ours to delete
 
 
 def test_mark_saved_moves_completed_kinds_into_the_original():

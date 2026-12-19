@@ -394,6 +394,20 @@ def test_set_zones_keeps_the_selection_only_for_the_same_zones():
     assert view.selected_zone is None
 
 
+def test_set_zones_keeps_a_selected_zone_that_did_not_change():
+    area = Rect(0, 1000, 1000, 1600)
+    zones = MapZones(hidden=(area,))
+    view, _events = _edit_view("select", zones)
+    _click(view, 500, 1300)
+    assert view.selected_zone == ("hide", 0)
+    view.set_zones(replace(zones, no_go=(area,)), GEOM)  # e.g. sent to the robot as no-go
+    assert view.selected_zone == ("hide", 0)
+    view.set_zones(MapZones(hidden=(Rect(0, 0, 500, 500),)), GEOM)  # a different area
+    assert view.selected_zone is None
+    view.set_zones(zones, None)
+    assert view.selected_zone is None
+
+
 def test_order_badges_number_visible_rooms():
     view = _view()
     assert view.order_badges() == {}

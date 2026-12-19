@@ -286,6 +286,8 @@ elif [ "$scenario" = edit ]; then
         edit-resumes-when-map-shows
         hide-area-saved-locally
         hide-area-deleted
+        hide-area-sent-as-no-go
+        hide-area-no-go-deleted
     )
 elif [ "$scenario" = qr ]; then
     required_checks=(

@@ -163,6 +163,36 @@ def check_hidden_areas(window, ctl, vac, fm, toasts):
     assert window.map_view.grid.seg_at(20, 4) == 1
 
 
+def check_hidden_area_to_no_go(window, ctl, vac, fm, toasts):
+    """The "Send to robot as no-go" button stages a no-go zone over the hidden area; Save sends
+    it and keeps the hidden area on this computer."""
+    enter(window)
+    panel = window.edit_panel
+    robot_zones = panel.edited.zones
+    area = Rect.of(*_cell_mm(18, 6), *_cell_mm(24, 2))
+    window.map_view.emit("zones-edited", replace(robot_zones, hidden=(area,)))
+    window.map_view.selected_zone = ("hide", 0)  # as a click on it does
+    window.map_view.emit("zone-selected", "hide", 0)
+    assert panel.zone_no_go.get_visible() and panel.zone_no_go.get_sensitive()
+    panel.zone_no_go.emit("activated")
+    state = edit_state(window)
+    assert state["zones"]["no_go"] == len(robot_zones.no_go) + 1, state["zones"]
+    assert state["zones"]["hidden"] == 1
+    # the hidden area stays selected, and there's nothing more to send for it
+    assert state["selected_zone"] == ["hide", 0] and panel.zone_group.get_visible()
+    assert not panel.zone_no_go.get_sensitive()
+    assert panel.save_label.get_label() == "Save to robot"
+    panel.save_button.emit("clicked")
+    assert toasts[-1] == "Saved to robot", toasts[-1]
+    assert fm.zones.no_go == robot_zones.no_go + (area,)
+    assert ctl.hidden_areas == (area,)
+    # put the map back for the later checks
+    enter(window)
+    window.map_view.emit("zones-edited", replace(robot_zones, hidden=()))
+    window.edit_panel.save_button.emit("clicked")
+    assert fm.zones == robot_zones and ctl.hidden_areas == ()
+
+
 def check_discard(window):
     enter(window)
     window.map_view.emit("room-picked", 2)
@@ -503,6 +533,7 @@ def main() -> int:
         window, ctl, vac, fm, toasts = build(Path(tmp))
         check_save(window, ctl, fm, toasts)
         check_hidden_areas(window, ctl, vac, fm, toasts)
+        check_hidden_area_to_no_go(window, ctl, vac, fm, toasts)
         check_discard(window)
         check_leaves_when_the_robot_gets_busy(window, ctl, vac)
         check_merge_and_split(window, ctl, vac, fm, toasts)

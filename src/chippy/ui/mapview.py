@@ -288,14 +288,22 @@ class MapView(Gtk.Widget):
             anim.pause()
 
     def set_zones(self, zones: MapZones, geom: MapGeometry | None) -> None:
-        """Programmatic: emits nothing. The zone selection survives only an echo of the same
-        zones (as after our own `zones-edited`); otherwise it is cleared silently, without
+        """Programmatic: emits nothing. The zone selection survives only while the selected
+        zone stays the same at its place (as after our own `zones-edited`, or a no-go added
+        over a selected hidden area); otherwise it is cleared silently, without
         `zone-selected`, so callers read `selected_zone` afterwards."""
-        if zones != self.zones or geom is None:
+        if geom is None or (zones != self.zones and not self._selection_kept(zones)):
             self.selected_zone = None
         self.zones, self.geom = zones, geom
         self._reset_drag()
         self.queue_draw()
+
+    def _selection_kept(self, zones: MapZones) -> bool:
+        if self.selected_zone is None:
+            return False
+        kind, index = self.selected_zone
+        before, after = _zone_list(self.zones, kind), _zone_list(zones, kind)
+        return index < len(before) and index < len(after) and before[index] == after[index]
 
     def set_zones_editable(self, editable: bool) -> None:
         """False when the robot refused zone edits: select only, no drawing, moving,
