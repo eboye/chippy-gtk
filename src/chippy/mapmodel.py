@@ -42,10 +42,21 @@ class MapGrid:
         return (self.grid_mm / 1000) ** 2
 
 
-def grid_from_frame(frame: MapFrame) -> MapGrid:
+def grid_from_frame(frame: MapFrame, hidden: tuple[Rect, ...] = ()) -> MapGrid:
+    """The frame's rooms as display cells (rows top first). Cells whose centre lies in a
+    `hidden` area (map mm) are left empty: floor the robot mapped that isn't there."""
     w, h = frame.width, frame.height
     rows = [frame.pixels[r * w : (r + 1) * w] for r in range(h)]
-    cells = bytes(p & 0x3F for row in reversed(rows) for p in row)
+    cells = bytearray(p & 0x3F for row in reversed(rows) for p in row)
+    geom = geometry_from_frame(frame)
+    for rect in hidden:
+        (c1, r2), (c2, r1) = geom.to_cell(rect.x1, rect.y1), geom.to_cell(rect.x2, rect.y2)
+        # cells whose centre (col + 0.5, row + 0.5) is inside the rectangle
+        for row in range(max(0, math.ceil(r1 - 0.5)), min(h, math.floor(r2 - 0.5) + 1)):
+            first, last = max(0, math.ceil(c1 - 0.5)), min(w, math.floor(c2 - 0.5) + 1)
+            if first < last:
+                cells[row * w + first : row * w + last] = bytes(last - first)
+    cells = bytes(cells)
     charger = None
     if frame.charger:
         cx = (frame.charger[0] - frame.left) / frame.grid_mm
@@ -244,13 +255,14 @@ def hit_zone(
 ) -> tuple[str, int, str] | None:
     """The zone part under display cell (cx, cy): (kind, index, part).
 
-    Drawn bottom to top as no-mop, no-go, walls, each in list order, so the topmost is the
-    last wall, then the last no-go, ... Handles (rect corners, wall ends) of any zone beat
-    every body. A handle's reach is capped at a third of the zone's smaller side (a wall's
-    length), so a small zone seen zoomed out still has a body to grab."""
+    Drawn bottom to top as hidden areas, no-mop, no-go, walls, each in list order, so the
+    topmost is the last wall, then the last no-go, ... Handles (rect corners, wall ends) of
+    any zone beat every body. A handle's reach is capped at a third of the zone's smaller side
+    (a wall's length), so a small zone seen zoomed out still has a body to grab."""
     stack = [("wall", i, w) for i, w in reversed(list(enumerate(zones.walls)))]
     stack += [("no_go", i, r) for i, r in reversed(list(enumerate(zones.no_go)))]
     stack += [("no_mop", i, r) for i, r in reversed(list(enumerate(zones.no_mop)))]
+    stack += [("hide", i, r) for i, r in reversed(list(enumerate(zones.hidden)))]
 
     def near(point, reach) -> bool:
         x, y = geom.to_cell(*point)

@@ -6,6 +6,7 @@ must be registered before it gets windows, and that must never reach the user's 
 import os
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 import gi
@@ -106,7 +107,7 @@ def check_save(window, ctl, fm, toasts):
     zones = MapZones(no_go=(Rect(1000, 1000, 2000, 2000),), walls=(Line(0, 0, 0, 900),))
     window.map_view.emit("zones-edited", zones)
     state = edit_state(window)
-    assert state["dirty"] and state["zones"] == {"no_go": 1, "no_mop": 0, "walls": 1}
+    assert state["dirty"] and state["zones"] == {"no_go": 1, "no_mop": 0, "walls": 1, "hidden": 0}
     assert window.edit_panel.save_button.get_sensitive()
     window.edit_panel.save_button.emit("clicked")
     assert toasts[-1] == "Saved to robot"
@@ -114,8 +115,52 @@ def check_save(window, ctl, fm, toasts):
     assert window.side_stack.get_visible_child_name() == "controls"
     assert fm.zones == zones
     # outside edit mode the map shows the zones the robot sent back
-    assert edit_state(window)["zones"] == {"no_go": 1, "no_mop": 0, "walls": 1}
+    assert edit_state(window)["zones"] == {"no_go": 1, "no_mop": 0, "walls": 1, "hidden": 0}
     assert window.map_view.tool is None and window.map_view.order is None
+
+
+def check_hidden_areas(window, ctl, vac, fm, toasts):
+    """A hidden area is saved on this computer only: the Save button and toast say so, the
+    robot gets nothing, and the map stops drawing the floor under it."""
+    edits_before = len(vac.edits)
+    enter(window)
+    window.tool_buttons["hide"].set_active(True)
+    assert edit_state(window)["tool"] == "hide"
+    assert edit_state(window)["hint"].startswith("Drag over floor that isn't really there")
+    area = Rect.of(*_cell_mm(18, 6), *_cell_mm(24, 2))
+    robot_zones = window.edit_panel.edited.zones
+    window.map_view.emit("zones-edited", replace(robot_zones, hidden=(area,)))
+    state = edit_state(window)
+    assert state["dirty"] and state["hidden_rects"] == [area.as_list()]
+    assert window.edit_panel.save_label.get_label() == "Save"
+    window.map_view.emit("zone-selected", "hide", 0)
+    assert window.edit_panel.zone_row.get_title() == "Hidden area"
+    assert window.edit_panel.zone_delete.get_sensitive()
+    window.edit_panel.save_button.emit("clicked")
+    assert toasts[-1] == "Saved", toasts[-1]
+    assert not window.editing
+    assert len(vac.edits) == edits_before and fm.zones == robot_zones  # nothing sent
+    assert ctl.hidden_areas == (area,)
+    assert window.map_view.grid.seg_at(20, 4) == 0  # the floor under it is gone
+    assert edit_state(window)["zones"]["hidden"] == 0  # not drawn outside edit mode
+    # the next session shows it again; with a robot zone too the button says "Save to robot"
+    enter(window)
+    assert window.edit_panel.edited.zones.hidden == (area,)
+    window.map_view.emit("zones-edited", replace(window.edit_panel.edited.zones, hidden=()))
+    assert window.edit_panel.save_label.get_label() == "Save"
+    window.map_view.emit(
+        "zones-edited", replace(robot_zones, no_mop=(Rect(0, 0, 600, 600),), hidden=())
+    )
+    assert window.edit_panel.save_label.get_label() == "Save to robot"
+    window.edit_panel.cancel()
+    respond(window.edit_panel.alert, "discard")
+    assert not window.editing and ctl.hidden_areas == (area,)
+    # delete it again so the later checks start from the plain map
+    enter(window)
+    window.map_view.emit("zones-edited", replace(window.edit_panel.edited.zones, hidden=()))
+    window.edit_panel.save_button.emit("clicked")
+    assert toasts[-1] == "Saved" and ctl.hidden_areas == ()
+    assert window.map_view.grid.seg_at(20, 4) == 1
 
 
 def check_discard(window):
@@ -421,8 +466,6 @@ def check_unknown_cleanset(window, tmp):
 
 
 def check_unreadable_zones_are_read_only(window, ctl, vac):
-    from dataclasses import replace
-
     ctl._frame = replace(ctl._frame, zones_known=False)
     enter(window)
     assert not window.map_view.zones_editable
@@ -433,6 +476,18 @@ def check_unreadable_zones_are_read_only(window, ctl, vac):
             "Zones on this map couldn't be read; editing them is off to protect them."
         )
     assert window.edit_panel.zones_label.get_visible()
+    assert window.tool_buttons["hide"].get_sensitive()  # Chippy's own, never the robot's
+    window.map_view.emit("zones-edited", MapZones())
+    assert not window.edit_panel.dirty
+    staged = window.edit_panel.edited.zones
+    window.map_view.emit("zones-edited", replace(staged, hidden=(Rect(0, 0, 900, 900),)))
+    assert window.edit_panel.edited.zones.hidden == (Rect(0, 0, 900, 900),)
+    assert [
+        e.kind for e in window.edit_panel.edited.changes(window.edit_panel.original, ctl.profile)
+    ] == ["hidden_areas"]
+    window.edit_panel.cancel()
+    respond(window.edit_panel.alert, "discard")
+    enter(window)
     window.map_view.emit("zones-edited", MapZones())
     assert not window.edit_panel.dirty
     window.edit_panel.cancel()
@@ -447,6 +502,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as tmp:
         window, ctl, vac, fm, toasts = build(Path(tmp))
         check_save(window, ctl, fm, toasts)
+        check_hidden_areas(window, ctl, vac, fm, toasts)
         check_discard(window)
         check_leaves_when_the_robot_gets_busy(window, ctl, vac)
         check_merge_and_split(window, ctl, vac, fm, toasts)

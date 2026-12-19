@@ -24,10 +24,12 @@ HEADING_LENGTH = 20  # px from the robot's centre; its dot with ring is 11.5 px
 HIT_TOLERANCE = 8  # px around zone handles and walls
 HANDLE_SIZE = 8  # px, white squares on the selected zone's corners / ends
 DRAG_THRESHOLD = 3  # px before a press becomes a drag
-TOOLS = (None, "select", "no_go", "no_mop", "wall", "order", "split", "merge")
-_ZONE_FIELD = {"no_go": "no_go", "no_mop": "no_mop", "wall": "walls"}
-_ZONE_COLOR = {"no_go": "#e01b24", "no_mop": "#3584e4", "wall": "#e01b24"}
-_ZONE_TOOLS = ("select", "no_go", "no_mop", "wall")  # tools that show and edit zones
+TOOLS = (None, "select", "no_go", "no_mop", "wall", "hide", "order", "split", "merge")
+# "hide": Chippy's own hidden areas (local, never the robot's), editable like zones
+_ZONE_FIELD = {"no_go": "no_go", "no_mop": "no_mop", "wall": "walls", "hide": "hidden"}
+_ZONE_COLOR = {"no_go": "#e01b24", "no_mop": "#3584e4", "wall": "#e01b24", "hide": "#77767b"}
+_ZONE_TOOLS = ("select", "no_go", "no_mop", "wall", "hide")  # tools that show and edit zones
+_DRAW_TOOLS = ("no_go", "no_mop", "wall", "hide")
 HATCH_SPACING = 8  # px between a zone's diagonal stripes, whatever the zoom
 _DELETE_KEYS = (Gdk.KEY_Delete, Gdk.KEY_KP_Delete, Gdk.KEY_BackSpace)
 # Animation lengths (ms). Adwaita skips them when animations are off or the map is hidden.
@@ -297,9 +299,12 @@ class MapView(Gtk.Widget):
 
     def set_zones_editable(self, editable: bool) -> None:
         """False when the robot refused zone edits: select only, no drawing, moving,
-        resizing or deleting."""
+        resizing or deleting (Chippy's hidden areas stay editable: they never reach it)."""
         self.zones_editable = editable
         self._reset_drag()
+
+    def _editable(self, kind: str) -> bool:
+        return kind == "hide" or self.zones_editable
 
     def set_order(self, order: list[int] | None) -> None:
         self.order = None if order is None else list(order)
@@ -442,11 +447,13 @@ class MapView(Gtk.Widget):
             self.queue_draw()
 
     def _on_key(self, _ctl, keyval, _keycode, _state) -> bool:
-        if not self.zones_editable or self.tool not in _ZONE_TOOLS:
+        if self.tool not in _ZONE_TOOLS:
             return False
         if self.selected_zone is None or keyval not in _DELETE_KEYS:
             return False
         kind, index = self.selected_zone
+        if not self._editable(kind):
+            return False
         self.zones = _with_zone(self.zones, kind, index, None)
         self.emit("zones-edited", self.zones)
         self._select_zone(None)
@@ -455,13 +462,14 @@ class MapView(Gtk.Widget):
     def _drag_mode_at(self, x, y) -> str:
         """What a drag starting at (x, y) does with the current tool."""
         editable = self.geom is not None and self.viewport is not None
-        if self.tool in ("no_go", "no_mop", "wall"):
-            return "draw" if editable and self.zones_editable else "none"
+        if self.tool in _DRAW_TOOLS:
+            return "draw" if editable and self._editable(self.tool) else "none"
         if self.tool == "split" and self._split_seg:
             return "draw" if editable else "none"
-        if self.tool == "select" and self.zones_editable:
-            self._edit = self._hit(x, y)
-            if self._edit:
+        if self.tool == "select":
+            hit = self._hit(x, y)
+            if hit and self._editable(hit[0]):
+                self._edit = hit
                 return "edit"
         return "pan"
 
@@ -670,15 +678,14 @@ class MapView(Gtk.Widget):
         self._stroke(snapshot, builder, 3, color, dashed)
 
     def _zones(self, snapshot) -> None:
-        """No-mop, no-go, walls (bottom to top, as `hit_zone` sees them), the selected zone's
-        handles and the dashed preview of a shape being drawn."""
+        """Hidden areas, no-mop, no-go, walls (bottom to top, as `hit_zone` sees them), the
+        selected zone's handles and the dashed preview of a shape being drawn."""
         zones = self.zones if self._draft is None else self._draft
         to_widget = self._widget_mm
-        for kind in ("no_mop", "no_go"):
+        for kind in ("hide", "no_mop", "no_go"):
             for r in _zone_list(zones, kind):
-                self._box(
-                    snapshot, self._widget_rect(to_widget(r.x1, r.y1), to_widget(r.x2, r.y2)), kind
-                )
+                box = self._widget_rect(to_widget(r.x1, r.y1), to_widget(r.x2, r.y2))
+                self._box(snapshot, box, kind, dashed=kind == "hide")
         for w in zones.walls:
             self._wall(snapshot, to_widget(w.x1, w.y1), to_widget(w.x2, w.y2))
         if self.selected_zone is not None:
@@ -694,7 +701,7 @@ class MapView(Gtk.Widget):
                     self._handle(snapshot, *to_widget(*point))
         if self._preview is not None:
             a, b = (self.viewport.to_widget(*cell) for cell in self._preview)
-            if self.tool in ("no_go", "no_mop"):
+            if self.tool in ("no_go", "no_mop", "hide"):
                 self._box(snapshot, self._widget_rect(a, b), self.tool, dashed=True)
             elif self.tool == "split":
                 accent = Adw.StyleManager.get_default().get_accent_color_rgba()

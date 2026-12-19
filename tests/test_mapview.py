@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 gi = pytest.importorskip("gi")
@@ -265,6 +267,44 @@ def test_read_only_zones_can_be_selected_but_not_changed():
     _click(view, 500, 1300)
     _drag(view, (500, 1300), (900, 1100))
     assert events[-1][0] == "zones-edited"
+
+
+def test_hide_drag_appends_a_hidden_area_drawn_under_the_robots_zones():
+    zones = MapZones(no_go=(Rect(0, 1000, 1000, 1600),))
+    view, events = _edit_view("hide", zones)
+    _drag(view, (-1000, 0), (1000, 2000))
+    hidden = Rect(-1000, 0, 1000, 2000)
+    assert view.zones == replace(zones, hidden=(hidden,))
+    assert events == [("zones-edited", view.zones), ("zone-selected", "hide", 0)]
+    events.clear()
+    view.set_tool("select")
+    _click(view, 500, 1300)  # inside both: the no-go zone is drawn on top
+    assert events == [("zone-selected", "no_go", 0)]
+    events.clear()
+    _click(view, -500, 500)  # only the hidden area
+    assert events == [("zone-selected", "hide", 0)]
+    events.clear()
+    view._on_key(None, Gdk.KEY_Delete, 0, 0)
+    assert view.zones == zones
+    assert events == [("zones-edited", zones), ("zone-selected", "", -1)]
+
+
+def test_hidden_areas_stay_editable_while_the_robots_zones_are_read_only():
+    zones = MapZones(no_go=(Rect(0, 1000, 1000, 1600),), hidden=(Rect(-3000, -1000, -2000, 0),))
+    view, events = _edit_view("hide", zones)
+    view.set_zones_editable(False)
+    _drag(view, (2000, -1000), (3000, 0))
+    assert view.zones.hidden == (Rect(-3000, -1000, -2000, 0), Rect(2000, -1000, 3000, 0))
+    view.set_tool("select")
+    events.clear()
+    _drag(view, (-2500, -500), (-2000, 0))  # body: moved by (+500, +500)
+    assert view.zones.hidden[0] == Rect(-2500, -500, -1500, 500)
+    assert view.zones.no_go == zones.no_go
+    _click(view, 500, 1300)
+    assert view._on_key(None, Gdk.KEY_Delete, 0, 0) is False  # the robot's no-go zone stays
+    _click(view, 2500, -500)
+    assert view._on_key(None, Gdk.KEY_Delete, 0, 0) is True
+    assert view.zones.hidden == (Rect(-2500, -500, -1500, 500),)
 
 
 def test_select_drag_selects_and_moves_a_wall_end():

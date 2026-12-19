@@ -415,6 +415,49 @@ export default class ChippyProbe extends Extension {
         await this._editRename(edited);
         await this._editSplit(edited, roomCount);
         await this._editWaitsForMap(edited);
+        await this._editHide(edited);
+    }
+
+    // Hide area: floor the robot mapped that isn't there (a mirror's reflection) stops being
+    // drawn. It is saved on this computer only ("Save", nothing sent), and comes back once
+    // the area is deleted again.
+    async _editHide(edited) {
+        const on = await this._reenterEdit(edited);
+        const room = this._state().rooms['3'] ? '3' : Object.keys(this._state().rooms)[0];
+        const areaBefore = edited().room_areas?.[room];
+        const [lx, ly] = this._state().rooms[room];
+        const drawn = on && await this._draw('hide', 'hidden', [lx - 60, ly - 40], [lx + 60, ly + 40], 1);
+        const label = edited().save_label;
+        await this._sleep(400);
+        await this._shot('edit-hide-drawn');
+        await this._clickApp(edited().buttons.save);
+        const left = await this._waitFor(() => edited().mode === false, 10000);
+        const smaller = left && await this._waitFor(
+            () => (edited().room_areas?.[room] ?? Infinity) < areaBefore, 5000);
+        await this._sleep(500);
+        await this._shot('edit-hidden');
+        this._check('hide-area-saved-locally',
+            drawn && label === 'Save' && smaller && edited().zones.hidden === 0,
+            `drawn=${drawn} label=${label} before=${areaBefore} now=${edited().room_areas?.[room]} ` +
+            `${JSON.stringify(edited())}`);
+
+        // Select it inside the area (its old label spot is empty floor now), Delete, Save
+        const back = await this._reenterEdit(edited);
+        const shown = back && edited().zones.hidden === 1;
+        await this._chooseTool('select');
+        await this._clickApp([lx + 35, ly + 20]);
+        const picked = await this._waitFor(() => edited().selected_zone?.[0] === 'hide', 3000);
+        await this._key(Clutter.KEY_Delete);
+        const deleted = await this._waitFor(() => edited().zones.hidden === 0, 3000);
+        if (deleted && edited().save_sensitive)
+            await this._clickApp(edited().buttons.save);
+        const restored = deleted && await this._waitFor(
+            () => edited().mode === false && edited().room_areas?.[room] === areaBefore, 10000);
+        await this._sleep(500);
+        await this._shot('edit-unhidden');
+        this._check('hide-area-deleted', shown && picked && restored,
+            `shown=${shown} picked=${picked} deleted=${deleted} restored=${restored} ` +
+            `before=${areaBefore} now=${edited().room_areas?.[room]} ${JSON.stringify(edited())}`);
     }
 
     // The cloud's map lags well past Chippy's quick retries: the save still counts, but the

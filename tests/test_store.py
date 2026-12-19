@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from chippy.core.mapedit import Rect
 from chippy.store import MapCache, RoomStore, Settings, config_dir, legacy_names_path
 
 
@@ -116,3 +117,32 @@ def test_replace_names_sets_and_persists(tmp_path):
     store.replace_names({2: " Kitchen ", 3: ""})
     assert store.names == {2: "Kitchen"}
     assert RoomStore(path, legacy=tmp_path / "none.json").names == {2: "Kitchen"}
+
+
+def test_hidden_areas_persist_per_map(tmp_path):
+    path = tmp_path / "rooms.json"
+    store = RoomStore(path, legacy=tmp_path / "none.json")
+    assert store.areas(3) == ()
+    store.set_areas(3, [Rect(-100, -200, 300, 400)])
+    store.set_areas(5, [Rect(0, 0, 10, 10), Rect(20, 20, 30, 30)])
+    assert json.loads(path.read_text())["hidden_areas"] == {
+        "3": [[-100, -200, 300, 400]],
+        "5": [[0, 0, 10, 10], [20, 20, 30, 30]],
+    }
+    again = RoomStore(path, legacy=tmp_path / "none.json")
+    assert again.areas(3) == (Rect(-100, -200, 300, 400),)
+    assert again.areas(7) == ()
+    again.set_areas(5, [])
+    assert "5" not in json.loads(path.read_text())["hidden_areas"]
+
+
+def test_unreadable_hidden_areas_are_skipped(tmp_path):
+    path = tmp_path / "rooms.json"
+    junk = {
+        "3": [[4, 3, 2, 1], [1, 2, 3], [True, 0, 5, 5], [0, 0, 0, 9], "x", [1, 1, 2.5, 2]],
+        "x": [[0, 0, 1, 1]],
+        "4": "nope",
+    }
+    path.write_text(json.dumps({"hidden_areas": junk, "imported": True}))
+    store = RoomStore(path, legacy=tmp_path / "missing.json")
+    assert store.hidden_areas == {3: (Rect(2, 1, 4, 3),)}

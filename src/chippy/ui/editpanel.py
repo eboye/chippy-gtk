@@ -18,8 +18,14 @@ SETTINGS_UNKNOWN = (
 )
 NOT_SUPPORTED = "Not supported on this model"
 ZONES_UNKNOWN = "Zones on this map couldn't be read; editing them is off to protect them."
-ZONE_TITLES = {"no_go": "No-go zone", "no_mop": "No-mop zone", "wall": "Wall"}
-_ZONE_FIELD = {"no_go": "no_go", "no_mop": "no_mop", "wall": "walls"}
+ZONE_TITLES = {
+    "no_go": "No-go zone",
+    "no_mop": "No-mop zone",
+    "wall": "Wall",
+    "hide": "Hidden area",
+}
+HIDDEN_AREA_INFO = "Kept on this computer only. The robot's map doesn't change."
+_ZONE_FIELD = {"no_go": "no_go", "no_mop": "no_mop", "wall": "walls", "hide": "hidden"}
 
 
 def confirm(
@@ -209,7 +215,8 @@ class EditPanel(Gtk.Box):
         content = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
         self.save_spinner = Adw.Spinner(visible=False)
         content.append(self.save_spinner)
-        content.append(Gtk.Label(label="Save to robot"))
+        self.save_label = Gtk.Label(label="Save to robot")
+        content.append(self.save_label)
         self.save_button.set_child(content)
         self.save_button.update_property([Gtk.AccessibleProperty.LABEL], ["Save to robot"])
         self.save_button.connect("clicked", lambda *_a: self.emit("save"))
@@ -282,11 +289,16 @@ class EditPanel(Gtk.Box):
                 mark_unsupported(row, not original.settings_known, SETTINGS_UNKNOWN)
         mark_unsupported(self.room_settings_row, "room_settings" in off)
         mark_unsupported(self.reset_order_button, "order" in off)
-        if "zones" in off:
+        self._mark_zone_delete()
+        self._sync()
+
+    def _mark_zone_delete(self) -> None:
+        """Delete for a robot zone: off when the robot refused zones or they weren't read."""
+        edited = self.edited
+        if "zones" in edited.unsupported:
             mark_unsupported(self.zone_delete, True)
         else:
             mark_unsupported(self.zone_delete, not edited.zones_known, ZONES_UNKNOWN, "Delete")
-        self._sync()
 
     def mark_saved(self, kinds) -> None:
         """`kinds` reached the robot (the rest of the save failed): they are the original now."""
@@ -323,14 +335,18 @@ class EditPanel(Gtk.Box):
     def set_zones(self, zones: MapZones) -> None:
         if self.edited is None:
             return
-        if not self.edited.zones_locked:  # read-only: the map redraws the staged ones
+        if not self.edited.zones_locked:
             self.edited.zones = zones
+        else:  # read-only robot zones: the map redraws the staged ones; hidden areas are ours
+            self.edited.zones = replace(self.edited.zones, hidden=zones.hidden)
         self._changed()
 
     def delete_zone(self) -> None:
-        if self.edited is None or self.zone is None or self.edited.zones_locked:
+        if self.edited is None or self.zone is None:
             return
         kind, index = self.zone
+        if self.edited.zones_locked and kind != "hide":
+            return
         field = _ZONE_FIELD[kind]
         items = list(getattr(self.edited.zones, field))
         if 0 <= index < len(items):
@@ -413,7 +429,13 @@ class EditPanel(Gtk.Box):
         self.room_settings_row.set_active(edited.use_room_settings)
         items = getattr(edited.zones, _ZONE_FIELD[self.zone[0]]) if self.zone else ()
         if self.zone is not None and self.zone[1] < len(items):
+            hide = self.zone[0] == "hide"
             self.zone_row.set_title(ZONE_TITLES[self.zone[0]])
+            self.zone_row.set_subtitle(HIDDEN_AREA_INFO if hide else "")
+            if hide:  # Chippy's own: deletable even while the robot's zones are read-only
+                mark_unsupported(self.zone_delete, False, default="Delete")
+            else:
+                self._mark_zone_delete()
             self.zone_group.set_visible(True)
         else:
             self.zone = None
@@ -444,5 +466,14 @@ class EditPanel(Gtk.Box):
         if not hasattr(self, "save_button"):
             return
         self.save_button.set_sensitive(self.dirty and not self._saving and self._allowed)
+        # only hidden areas changed: nothing goes to the robot
+        kinds = (
+            [e.kind for e in self.edited.changes(self.original, self.profile)]
+            if self.edited is not None and self.original is not None
+            else []
+        )
+        label = "Save" if kinds == ["hidden_areas"] else "Save to robot"
+        self.save_label.set_label(label)
+        self.save_button.update_property([Gtk.AccessibleProperty.LABEL], [label])
         # not while a save runs, nor while a session loads (also during a merge or split)
         self.cancel_button.set_sensitive(not self._saving and self.edited is not None)

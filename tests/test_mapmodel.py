@@ -1,6 +1,6 @@
 import pytest
 
-from chippy.core.fake import FAKE_LAYOUT, build_fake_payload
+from chippy.core.fake import FAKE_LAYOUT, _cell_mm, build_fake_payload
 from chippy.core.mapdecode import decode_map
 from chippy.core.mapedit import Line, MapZones, Rect
 from chippy.mapmodel import (
@@ -31,6 +31,30 @@ def test_grid_is_in_display_orientation(grid):
         for col, ch in enumerate(line):
             assert grid.seg_at(col, row) == (int(ch) if ch.isdigit() else 0)
     assert grid.seg_at(-1, 0) == 0 and grid.seg_at(0, 999) == 0
+
+
+def test_hidden_areas_empty_exactly_the_cells_whose_centre_they_cover(grid):
+    frame = decode_map(build_fake_payload())
+    # cell corners: columns 18..23 and rows 2..5 (display, top first) are covered
+    rect = Rect.of(*_cell_mm(18, 6), *_cell_mm(24, 2))
+    masked = grid_from_frame(frame, (rect,))
+    for row in range(grid.height):
+        for col in range(grid.width):
+            inside = 18 <= col < 24 and 2 <= row < 6
+            assert masked.seg_at(col, row) == (0 if inside else grid.seg_at(col, row)), (col, row)
+    assert room_areas(masked)[1] < room_areas(grid)[1]
+    # an area past the map's edges hides what it covers and nothing breaks
+    huge = grid_from_frame(frame, (Rect(-(10**6), -(10**6), 10**6, 10**6),))
+    assert room_areas(huge) == {}
+    assert grid_from_frame(frame, ()) == grid
+
+
+def test_hit_zone_finds_hidden_areas_under_the_robots_zones():
+    geom = MapGeometry(left=0, top=0, grid_mm=100, height=50, width=50)
+    zones = MapZones(no_go=(Rect(0, 0, 1000, 1000),), hidden=(Rect(0, 0, 2000, 2000),))
+    assert hit_zone(zones, geom, *geom.to_cell(500, 500), 0.5) == ("no_go", 0, "body")
+    assert hit_zone(zones, geom, *geom.to_cell(1500, 1500), 0.5) == ("hide", 0, "body")
+    assert hit_zone(zones, geom, *geom.to_cell(2000, 2000), 0.5) == ("hide", 0, "c2")
 
 
 def test_charger_in_display_cells(grid):

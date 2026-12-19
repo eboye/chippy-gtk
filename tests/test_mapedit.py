@@ -1,5 +1,6 @@
 import base64
 import json
+from dataclasses import replace
 
 from chippy.core.mapedit import (
     DEFAULT_SETTING,
@@ -207,6 +208,37 @@ def test_saved_advances_the_original_for_completed_kinds():
     assert original.zones == after.zones and original.names[2] == "Bathroom"
     assert before.names[2] == "Bath"  # a copy
     assert [e.kind for e in after.changes(original, R2209)] == ["order"]
+
+
+def test_hidden_areas_are_a_local_step_never_in_the_robots_zones():
+    before = _session(zones=MapZones(no_go=(Rect(0, 0, 500, 500),)))
+    after = before.copy()
+    after.zones = replace(before.zones, hidden=(Rect(1000, 1000, 2000, 2000),))
+    assert after.changes(before, R2209) == [MapEdit("hidden_areas", None)]
+    after.zones = replace(after.zones, no_mop=(Rect(0, 0, 400, 400),))
+    edits = after.changes(before, R2209)
+    assert [e.kind for e in edits] == ["zones", "hidden_areas"]
+    assert edits[0].payload == {
+        "vw": {"line": [], "rect": [[0, 0, 500, 500]], "mop": [[0, 0, 400, 400]]}
+    }
+    # read-only robot zones never stop the hidden areas
+    after.zones_known = False
+    assert [e.kind for e in after.changes(before, R2209)] == ["hidden_areas"]
+
+
+def test_saved_advances_zones_and_hidden_areas_separately():
+    before = _session()
+    after = before.copy()
+    after.zones = MapZones(no_mop=(Rect(0, 0, 400, 400),), hidden=(Rect(0, 0, 900, 900),))
+    only_zones = before.saved(after, ["zones"])
+    assert only_zones.zones == MapZones(no_mop=(Rect(0, 0, 400, 400),))
+    assert [e.kind for e in after.changes(only_zones, R2209)] == ["hidden_areas"]
+    only_hidden = before.saved(after, ["hidden_areas"])
+    assert only_hidden.zones == MapZones(hidden=(Rect(0, 0, 900, 900),))
+    assert [e.kind for e in after.changes(only_hidden, R2209)] == ["zones"]
+    assert save_failure_text(RuntimeError("x"), "zones", ["hidden_areas"]) == (
+        "Saved hidden areas; zones failed: x"
+    )
 
 
 def test_save_failure_text_names_the_failed_and_the_completed_steps():

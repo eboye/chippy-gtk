@@ -20,6 +20,7 @@ STEP_LABELS = {
     "settings": "room settings",
     "order": "cleaning order",
     "room_settings": "Use room settings",
+    "hidden_areas": "hidden areas",
 }
 
 
@@ -63,6 +64,14 @@ class MapZones:
     no_go: tuple[Rect, ...] = ()
     no_mop: tuple[Rect, ...] = ()
     walls: tuple[Line, ...] = ()
+    # Chippy's own: floor the robot mapped that isn't really there (a mirror's reflection),
+    # left undrawn. Kept on this computer only; never part of the robot's zones.
+    hidden: tuple[Rect, ...] = ()
+
+    @property
+    def robot(self) -> "MapZones":
+        """The zones the robot keeps (without Chippy's hidden areas)."""
+        return replace(self, hidden=()) if self.hidden else self
 
     @classmethod
     def parse(cls, vw: object) -> "MapZones":
@@ -222,7 +231,7 @@ class EditSession:
         left out (their staged edits stay, but can't be sent)."""
         edits: list[MapEdit] = []
         off = self.unsupported
-        if not self.zones_locked and self.zones != original.zones:
+        if not self.zones_locked and self.zones.robot != original.zones.robot:
             edits.append(MapEdit("zones", self.zones.payload()))
         renamed = self.renamed(original) if "names" not in off else {}
         if renamed:
@@ -243,6 +252,8 @@ class EditSession:
             edits.append(MapEdit("order", {"cleanOrder": list(self.order)}))
         if "room_settings" not in off and self.use_room_settings != original.use_room_settings:
             edits.append(MapEdit("room_settings", None, self.use_room_settings))
+        if self.zones.hidden != original.zones.hidden:  # local: never sent to the robot
+            edits.append(MapEdit("hidden_areas", None))
         return edits
 
     def saved(self, edited: "EditSession", kinds) -> "EditSession":
@@ -250,7 +261,9 @@ class EditSession:
         they are neither resent nor counted as changes."""
         out = self.copy()
         if "zones" in kinds:
-            out.zones = edited.zones
+            out.zones = replace(edited.zones, hidden=out.zones.hidden)
+        if "hidden_areas" in kinds:
+            out.zones = replace(out.zones, hidden=edited.zones.hidden)
         if "names" in kinds:
             out.names.update(edited.renamed(self))
         if "settings" in kinds:

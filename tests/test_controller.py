@@ -19,6 +19,7 @@ from chippy.core.device import DeviceError
 from chippy.core.fake import FakeMap, FakeVacuum, _cell_mm, build_fake_payload, fake_saved_payload
 from chippy.core.mapedit import Line, MapZones, Rect, RoomSetting, rename_payload
 from chippy.core.profiles import R2209
+from chippy.mapmodel import room_areas
 from chippy.store import MapCache, RoomStore
 
 
@@ -818,6 +819,45 @@ def test_save_edit_sends_zones_then_names_clears_local_and_refreshes(parts):
     assert 2 not in parts["rooms"].names
     assert ctl._frame.zones.no_go == (Rect(0, 0, 500, 500),)
     assert {r.id: r.name for r in ctl.rooms}[2] == "Cuisine"
+
+
+def test_hidden_areas_are_saved_locally_and_never_sent(parts):
+    ctl, vac, _fm, _ev = edit_ctl(parts)
+    area = Rect.of(*_cell_mm(18, 6), *_cell_mm(24, 2))  # display cells 18..23 x 2..5
+    before = room_areas(ctl.grid)[1]
+    out = []
+    ctl.begin_edit(lambda s, e: out.append(s))
+    original = out[0]
+    assert original.zones.hidden == ()
+    edited = original.copy()
+    edited.zones = replace(edited.zones, hidden=(area,))
+    done = []
+    ctl.save_edit(original, edited, lambda *args: done.append(args))
+    assert done == [(None, None, ["hidden_areas"])]
+    assert vac.edits == []  # nothing reached the robot
+    assert parts["rooms"].areas(7) == (area,)
+    assert ctl.hidden_areas == (area,)
+    assert ctl.grid.seg_at(20, 4) == 0 and room_areas(ctl.grid)[1] == before - 24
+    assert ctl._frame.zones.hidden == ()  # the robot's zones stay its own
+    # the next session starts from them; the map read again keeps them hidden
+    ctl.begin_edit(lambda s, e: out.append(s))
+    assert out[-1].zones.hidden == (area,)
+    ctl.refresh_map()
+    assert ctl.grid.seg_at(20, 4) == 0
+
+
+def test_cached_map_starts_with_its_hidden_areas(parts):
+    area = Rect.of(*_cell_mm(18, 6), *_cell_mm(24, 2))
+    parts["rooms"].set_areas(7, [area])
+    parts["map_cache"].save(with_map_id(fake_saved_payload(FakeMap()), 7))
+
+    def offline():
+        raise RuntimeError("offline")
+
+    ctl, _s, events = make(parts, fetch=offline)
+    ctl.start()
+    assert ("map-failed", "offline") in events  # only the cached map shows
+    assert ctl.grid.seg_at(20, 4) == 0
 
 
 @pytest.mark.parametrize(("code", "unsupported"), [(-4004, True), (-1, False), (None, False)])

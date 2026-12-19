@@ -135,11 +135,13 @@ cleaning, returning, paused or offline. A toolbar appears with these tools:
 | **Select** | Click a room to rename it or set its own suction, mopping and passes. Click a zone or wall to move it, resize it or delete it. Drag empty space to pan. |
 | **No-go zone** / **No-mop zone** | Drag a rectangle. |
 | **Wall** | Drag a line for a virtual wall. |
+| **Hide area** | Drag a rectangle over floor the robot mapped that isn't really there, such as a mirror's reflection seen through a wall. Chippy stops drawing it. Hidden areas are kept on this computer only: the robot's map doesn't change. |
 | **Order** | Click rooms in the order the robot should clean them. |
 | **Split** | Click a room, then drag a line across it. |
 | **Merge** | Click two neighbouring rooms. |
 
 Zones, walls, names, room settings and order are staged until you press **Save to robot**.
+When only hidden areas changed, the button reads **Save** and nothing is sent to the robot.
 **Cancel** throws them away, after asking if there are changes.
 
 > [!IMPORTANT]

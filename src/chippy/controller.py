@@ -17,6 +17,7 @@ from .core.mapedit import (
     DEFAULT_SETTING,
     EditSession,
     Line,
+    Rect,
     merge_payload,
     parse_cleanset,
     remap_after_merge,
@@ -221,8 +222,9 @@ class VacuumController(GObject.Object):
         cached = self._map_cache.load()
         if cached:
             try:
-                self._set_frame(decode_map(cached))
-                self._remember_map_id(cached)
+                frame = decode_map(cached)
+                self._remember_map_id(cached)  # first: the map's hidden areas go by its id
+                self._set_frame(frame)
             except Exception as err:  # noqa: BLE001 - a bad cache is just ignored
                 log.warning("cached map unreadable: %s", err)
         self._rebuild_rooms()
@@ -604,7 +606,7 @@ class VacuumController(GObject.Object):
 
     def _set_frame(self, frame) -> None:
         self._frame = frame
-        self.grid = grid_from_frame(frame)
+        self.grid = grid_from_frame(frame, self.hidden_areas)
         self.cloud_names = dict(frame.names)
         self._room_store.seed_hidden(tiny_rooms(self.grid))
         self._rebuild_rooms(force=True)
@@ -636,6 +638,18 @@ class VacuumController(GObject.Object):
     def set_room_hidden(self, seg_id: int, hidden: bool) -> None:
         self._room_store.set_hidden(seg_id, hidden)
         self._rebuild_rooms()
+
+    @property
+    def hidden_areas(self) -> tuple[Rect, ...]:
+        """The current map's areas (map mm) that Chippy leaves undrawn."""
+        return self._room_store.areas(self._map_id)
+
+    def set_hidden_areas(self, rects, map_id: int | None = None) -> None:
+        """Store a map's hidden areas (the current map's by default) and redraw the map
+        without their floor."""
+        self._room_store.set_areas(self._map_id if map_id is None else map_id, tuple(rects))
+        if self._frame is not None:
+            self._set_frame(self._frame)
 
     # map editing -----------------------------------------------------------
     @property
@@ -714,7 +728,7 @@ class VacuumController(GObject.Object):
             on_done(
                 EditSession(
                     map_id=self._map_id,
-                    zones=self._frame.zones,
+                    zones=replace(self._frame.zones, hidden=self.hidden_areas),
                     names={seg: shown.get(seg) or f"Room {seg}" for seg in ids},
                     settings=settings,
                     order=order,
@@ -745,6 +759,11 @@ class VacuumController(GObject.Object):
         steps = list(edited.changes(original, self.profile))
         renamed = edited.renamed(original)
         done_kinds: list[str] = []
+        if any(step.kind == "hidden_areas" for step in steps):
+            # Chippy's own: stored on this computer at once, never sent to the robot
+            steps = [step for step in steps if step.kind != "hidden_areas"]
+            self.set_hidden_areas(edited.zones.hidden, edited.map_id)
+            done_kinds.append("hidden_areas")
 
         def shows_saved(frame: MapFrame) -> bool:
             if "zones" in done_kinds and not frame.zones.close_to(edited.zones):

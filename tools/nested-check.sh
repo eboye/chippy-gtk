@@ -284,6 +284,8 @@ elif [ "$scenario" = edit ]; then
         split-done
         edit-paused-while-map-updates
         edit-resumes-when-map-shows
+        hide-area-saved-locally
+        hide-area-deleted
     )
 elif [ "$scenario" = qr ]; then
     required_checks=(

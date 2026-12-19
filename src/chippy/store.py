@@ -5,6 +5,8 @@ import os
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from .core.mapedit import Rect
+
 
 def _xdg(var: str, fallback: str) -> Path:
     return Path(os.environ.get(var) or Path.home() / fallback)
@@ -67,6 +69,30 @@ def _int_names(data: object) -> dict[int, str]:
     }
 
 
+def _hidden_areas(data: object) -> dict[int, tuple[Rect, ...]]:
+    """{"<map id>": [[x1, y1, x2, y2], ...]}; unreadable maps and rectangles are skipped."""
+    if not isinstance(data, dict):
+        return {}
+    out: dict[int, tuple[Rect, ...]] = {}
+    for key, items in data.items():
+        if not (isinstance(key, str) and key.isascii() and key.isdigit()):
+            continue
+        if not isinstance(items, list):
+            continue
+        rects = tuple(
+            Rect.of(*item)
+            for item in items
+            if isinstance(item, list)
+            and len(item) == 4
+            and all(type(v) is int for v in item)
+            and item[0] != item[2]
+            and item[1] != item[3]
+        )
+        if rects:
+            out[int(key)] = rects
+    return out
+
+
 class RoomStore:
     def __init__(self, path: Path | None = None, legacy: Path | None = None):
         self._path = path or config_dir() / "rooms.json"
@@ -83,6 +109,8 @@ class RoomStore:
         self.hidden: set[int] = (
             {int(i) for i in hidden if type(i) is int} if isinstance(hidden, list) else set()
         )
+        # map id -> areas (map mm) of floor the robot mapped that isn't there; left undrawn
+        self.hidden_areas: dict[int, tuple[Rect, ...]] = _hidden_areas(data.get("hidden_areas"))
         self._seeded = data.get("seeded") is True
         self._imported = data.get("imported") is True
         if status == "unreadable":
@@ -116,6 +144,16 @@ class RoomStore:
         (self.hidden.add if hidden else self.hidden.discard)(seg_id)
         self._save()
 
+    def areas(self, map_id: int) -> tuple[Rect, ...]:
+        return self.hidden_areas.get(map_id, ())
+
+    def set_areas(self, map_id: int, rects) -> None:
+        if rects:
+            self.hidden_areas[map_id] = tuple(rects)
+        else:
+            self.hidden_areas.pop(map_id, None)
+        self._save()
+
     def seed_hidden(self, ids: set[int]) -> bool:
         if self._seeded:
             return False
@@ -128,6 +166,10 @@ class RoomStore:
         doc = {
             "names": {str(k): v for k, v in sorted(self.names.items())},
             "hidden": sorted(self.hidden),
+            "hidden_areas": {
+                str(map_id): [r.as_list() for r in rects]
+                for map_id, rects in sorted(self.hidden_areas.items())
+            },
             "seeded": self._seeded,
             "imported": self._imported,
         }

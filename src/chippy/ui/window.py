@@ -46,6 +46,12 @@ EDIT_TOOLS = (
     ("no_go", "No-go zone", "action-unavailable-symbolic", "Drag to draw a no-go zone"),
     ("no_mop", "No-mop zone", "weather-showers-symbolic", "Drag to draw a no-mop zone"),
     ("wall", "Wall", "list-remove-symbolic", "Drag to draw a virtual wall"),
+    (
+        "hide",
+        "Hide area",
+        "view-conceal-symbolic",
+        "Drag over floor that isn't really there to hide it · only on this computer",
+    ),
     ("order", "Order", "view-list-ordered-symbolic", "Click rooms in the order to clean them"),
     ("split", "Split", "edit-cut-symbolic", "Click a room, then drag a line across it"),
     ("merge", "Merge", "video-joined-displays-symbolic", "Click two neighbouring rooms"),
@@ -678,7 +684,8 @@ class MainWindow(Adw.ApplicationWindow):
             panel.set_saving(False)
             self._set_busy(False)
             if error is None or isinstance(error, MapNotUpdated):
-                self.toast("Saved to robot" if error is None else str(error))
+                saved = "Saved" if done_kinds == ["hidden_areas"] else "Saved to robot"
+                self.toast(saved if error is None else str(error))
                 self._leave_edit()
                 return
             self.toast(save_failure_text(error, failed, done_kinds))
@@ -707,6 +714,10 @@ class MainWindow(Adw.ApplicationWindow):
             "room": self.edit_panel.room,
             "hint": self.hint.get_label(),
             "save_sensitive": self.edit_panel.save_button.get_sensitive(),
+            "save_label": self.edit_panel.save_label.get_label(),
+            "room_areas": {
+                str(r.id): r.area_m2 for r in self.map_view.rooms if r.area_m2 is not None
+            },
             "edit_sensitive": self.edit_button.get_sensitive(),
             "edit_tooltip": self.edit_button.get_tooltip_text(),
             "buttons": buttons,
@@ -714,8 +725,10 @@ class MainWindow(Adw.ApplicationWindow):
                 "no_go": len(zones.no_go),
                 "no_mop": len(zones.no_mop),
                 "walls": len(zones.walls),
+                "hidden": len(zones.hidden),
             },
             "no_go_rects": [r.as_list() for r in zones.no_go],
+            "hidden_rects": [r.as_list() for r in zones.hidden],
             "selected_zone": list(self.map_view.selected_zone or ()) or None,
             # an open confirmation (Discard / Merge / Split) and its buttons by response id;
             # Return accepts Merge / Split but keeps editing on Discard

@@ -72,7 +72,7 @@ def test_fake_app_reports_edit_mode_and_the_map_zones(tmp_path):
     edit = data.get("edit")
     assert edit is not None, data
     assert edit["mode"] is False and edit["tool"] is None and edit["dirty"] is False, edit
-    assert edit["zones"] == {"no_go": 0, "no_mop": 0, "walls": 0}, edit
+    assert edit["zones"] == {"no_go": 0, "no_mop": 0, "walls": 0, "hidden": 0}, edit
     assert edit["buttons"]["edit"] is not None, edit
     assert edit["buttons"]["select"] is None, edit  # the toolbar shows only in edit mode
     assert edit["alert"] is None, edit
