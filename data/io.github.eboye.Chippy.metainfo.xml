@@ -40,6 +40,16 @@
   <!-- Newest release first. Each one needs a description: it becomes the "What's new" part of
        the GitHub release notes (packaging/build.py release-notes) and shows in app stores. -->
   <releases>
+    <release version="0.1.8" date="2026-12-19">
+      <url type="details">https://github.com/eboye/chippy-gtk/releases/tag/v0.1.8</url>
+      <description>
+        <p>Keep the robot out of floor that isn't really there.</p>
+        <ul>
+          <li>A selected hidden area has a new Send to robot as no-go button: it adds a no-go zone over the area, which goes to the robot with the next save, and the area stays hidden</li>
+          <li>A selected zone stays selected when other zones change, so its panel no longer closes on its own</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.7" date="2026-12-19">
       <url type="details">https://github.com/eboye/chippy-gtk/releases/tag/v0.1.7</url>
       <description>
